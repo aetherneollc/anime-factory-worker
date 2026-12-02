@@ -14,6 +14,7 @@ import sys
 import wave
 from pathlib import Path
 from typing import Callable, Sequence
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from anime_factory.config import load_settings
@@ -554,6 +555,10 @@ def wav_sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+# SiliconFlow answers these when the key itself is the problem (bad, unpaid, forbidden, throttled).
+_KEY_FAILOVER_STATUS = frozenset({401, 402, 403, 429})
+
+
 class CosyVoiceClient:
     def __init__(self, api_keys: list[str], opener: HttpOpener | None = None, live: bool | None = None):
         self.api_keys = api_keys
@@ -629,25 +634,36 @@ class CosyVoiceClient:
         payload = json.dumps(
             {"model": TTS_MODEL, "input": text, "voice": voice_uri, "speed": speed, "response_format": "wav"}
         ).encode("utf-8")
-        req = Request(
-            f"{SILICONFLOW_BASE_URL}/v1/audio/speech",
-            data=payload,
-            headers={
-                "Authorization": f"Bearer {self._key()}",
-                "Content-Type": "application/json",
-            },
-            method="POST",
-        )
+
+        def request() -> Request:
+            return Request(
+                f"{SILICONFLOW_BASE_URL}/v1/audio/speech",
+                data=payload,
+                headers={
+                    "Authorization": f"Bearer {self._key()}",
+                    "Content-Type": "application/json",
+                },
+                method="POST",
+            )
+
         Counters.tts_requests += 1
         if self.opener:
-            data = self.opener(req)
+            data = self.opener(request())
             blob = data if isinstance(data, (bytes, bytearray)) else voiced_dummy_wav(1.2, freq=_dummy_freq(text))
             return rewrite_pcm_wav(bytes(blob))
         if not self.live:
             seconds = max(0.6, min(float(H3_MAX_SECONDS), 0.22 * max(len(text), 1)))
             return voiced_dummy_wav(seconds, freq=_dummy_freq(text))
-        with urlopen(req, timeout=120) as resp:
-            return rewrite_pcm_wav(resp.read())
+        # One key out of credit or rate-limited must not fail the line: try each key once.
+        attempts = max(1, len(self.api_keys))
+        for attempt in range(attempts):
+            try:
+                with urlopen(request(), timeout=120) as resp:
+                    return rewrite_pcm_wav(resp.read())
+            except HTTPError as exc:
+                if exc.code not in _KEY_FAILOVER_STATUS or attempt + 1 >= attempts:
+                    raise
+        raise RuntimeError("unreachable")
 
 
 def _dummy_freq(text: str) -> float:

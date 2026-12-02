@@ -16,7 +16,13 @@ from typing import Sequence
 from anime_factory.audio_bus import BUS_SAMPLE_RATE, BusMixResult, build_shared_bed, mix_language_master
 from anime_factory.config import load_settings
 from anime_factory.langs import normalize_langs
-from anime_factory.models import TARGET_EPISODE_SECONDS, VIDEO_FPS, VIDEO_HEIGHT, VIDEO_WIDTH
+from anime_factory.models import (
+    TARGET_EPISODE_SECONDS,
+    VIDEO_FPS,
+    VIDEO_HEIGHT,
+    VIDEO_WIDTH,
+    delivery_size,
+)
 from anime_factory.timeline import EpisodeTimeline, build_episode_timeline, write_episode_timeline
 from anime_factory.tts import (
     COSYVOICE_SAMPLE_RATE,
@@ -58,11 +64,28 @@ MAX_SPEECH_OVERFLOW_SECONDS = 10.0
 
 # 864/480 = 1.8, not 16:9. A bare scale=864:480 squashed low-VRAM 512x288 and
 # LongLive 1280x704 takes; letterbox off-ratio sources instead of distorting faces.
-SCALE_PAD_FILTER = (
-    f"scale={VIDEO_WIDTH}:{VIDEO_HEIGHT}:force_original_aspect_ratio=decrease,"
-    f"pad={VIDEO_WIDTH}:{VIDEO_HEIGHT}:(ow-iw)/2:(oh-ih)/2,"
-    f"setsar=1,fps={VIDEO_FPS}"
-)
+def fit_pad_filter(width: int | None = None, height: int | None = None, *, flags: str = "") -> str:
+    """Scale to fit inside the delivery frame, then center on black. Never stretches.
+
+    The size defaults to delivery_size() at call time. The per-shot fal
+    normalize and the episode encode share this so both treat an off-ratio
+    source the same way.
+    """
+    if width is None or height is None:
+        width, height = delivery_size()
+    scale = f"scale={int(width)}:{int(height)}:force_original_aspect_ratio=decrease"
+    if flags:
+        scale += f":flags={flags}"
+    return f"{scale},pad={int(width)}:{int(height)}:(ow-iw)/2:(oh-ih)/2,setsar=1"
+
+
+def scale_pad_filter(width: int | None = None, height: int | None = None) -> str:
+    """The episode encode filter: fit + pad to delivery, square pixels, 24 fps."""
+    return f"{fit_pad_filter(width, height)},fps={VIDEO_FPS}"
+
+
+# The GPU-line value, kept for importers. build_compose_plan calls scale_pad_filter().
+SCALE_PAD_FILTER = scale_pad_filter(VIDEO_WIDTH, VIDEO_HEIGHT)
 
 
 class MissingShotError(RuntimeError):
@@ -636,6 +659,7 @@ def build_compose_plan(
     filter_graph = f"loudnorm=I={LOUDNESS_I}:TP=-1.5:LRA=11"
     resolved_langs = normalize_langs(langs)
     encode_by_lang: dict[str, list[str]] = {}
+    video_filter = scale_pad_filter()
     for lang in resolved_langs:
         concat = workdir / (f"concat.{lang}.txt" if lang_shot_paths else "concat.txt")
         paths = (lang_shot_paths or {}).get(lang, shot_paths)
@@ -644,7 +668,7 @@ def build_compose_plan(
         encoded = workdir / (f"{episode_code}.{lang}.video.mp4" if lang_shot_paths else f"{episode_code}.video.mp4")
         encode = [
             "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat),
-            "-vf", SCALE_PAD_FILTER, "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(encoded),
+            "-vf", video_filter, "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(encoded),
         ]
         if "xfade" in " ".join(str(x) for x in encode).lower():
             raise RuntimeError("compose encode must hard-cut; xfade is forbidden")

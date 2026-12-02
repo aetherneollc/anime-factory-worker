@@ -1,0 +1,120 @@
+{
+  "title": "雨后的车站",
+  "slug": "after-the-rain",
+  "width": 854,
+  "height": 480,
+  "fps": 24,
+  "voice": {
+    "speaker": "anna",
+    "speed": 1.0,
+    "lang": "zh"
+  },
+  "character": {
+    "id": "xia",
+    "identity": "a 17-year-old high school girl, chin-length straight black bob hair with blunt bangs, dark brown eyes, white short-sleeved sailor uniform blouse with a navy collar and a red ribbon tie, navy pleated knee-length skirt, white ankle socks, brown loafers, a brown leather school bag on her right shoulder, a closed yellow umbrella in her left hand",
+    "short": "the girl with a chin-length black bob, a white sailor uniform blouse with a navy collar and red ribbon tie, a navy pleated skirt, a brown school bag on her right shoulder and a closed yellow umbrella in her left hand"
+  },
+  "locations": {
+    "station": "a small rural seaside train station platform just after rain at sunset, wet concrete platform with puddles mirroring an orange and pink sky, a single railway track, a wooden bench under a corrugated roof with one hanging station lamp, the calm sea beyond a low fence, towering cumulus clouds lit gold from below",
+    "hill": "a narrow sloping coastal road on a hillside at blue hour, a white guardrail along the left edge, utility poles with sagging wires, a seaside town far below with warm window lights coming on, the dark blue sea and one thin orange band on the horizon, the first stars, wet asphalt with faint reflections"
+  },
+  "shots": [
+    {
+      "id": "s01",
+      "duration": 5,
+      "function": "establish",
+      "location": "station",
+      "keyframe": {
+        "mode": "plate"
+      },
+      "motion": "A wide sunset shot frames an empty rural seaside station platform just after rain: puddles on the wet concrete mirror the orange and pink sky, one hanging lamp sways under the corrugated roof, and drops fall from the roof edge and ring a puddle beside the wooden bench. The camera makes a slow small push-in toward the bench. No people.",
+      "sound": "Light surf beyond the fence and a steady drip from the roof edge onto wet concrete; the lamp chain creaks once.",
+      "delivery": "voiceover",
+      "line": "雨停的时候，天已经快黑了。"
+    },
+    {
+      "id": "s02",
+      "duration": 5,
+      "function": "pressure",
+      "location": "station",
+      "keyframe": {
+        "mode": "edit",
+        "prompt": "Place the girl from image 1 on the station platform of image 2. Medium full shot from the front left at eye level: she stands on the wet concrete beside the single railway track, the closed yellow umbrella in her left hand with its tip resting on the ground, the brown school bag on her right shoulder, her face turned up toward the sky on the right. Orange sunset rim light on her black bob, puddles mirroring the pink sky, the corrugated roof and hanging lamp behind her, the sea beyond the low fence."
+      },
+      "motion": "A medium full sunset shot on a wet seaside station platform frames the girl with a chin-length black bob and white sailor uniform, a closed yellow umbrella resting tip-down in her left hand; she lifts her chin toward the sky while a light sea breeze sways the hem of her navy skirt and the tips of her hair; her smooth bob keeps its rounded shape. Her lips stay closed. Locked off, no camera move.",
+      "sound": "Surf and a soft breeze across the platform; her skirt fabric flutters.",
+      "delivery": "voiceover",
+      "line": "我又错过了回家的那班电车。"
+    },
+    {
+      "id": "s03",
+      "duration": 4,
+      "function": "turn",
+      "location": "station",
+      "keyframe": {
+        "mode": "edit",
+        "prompt": "Place the girl from image 1 in the station of image 2. Close shot of her face and shoulders in three-quarter view from the right, eye level: chin-length black bob with blunt bangs, dark brown eyes catching the orange sunset, navy sailor collar and red ribbon tie visible at the bottom of the frame, lips closed in a neutral line. Behind her, out of focus, the corrugated station roof, the hanging lamp and the pink sky."
+      },
+      "motion": "A close sunset shot frames the face of the girl with a black bob and navy sailor collar against a blurred station roof and pink sky; she blinks once, lets out a breath through her nose, and the corners of her closed mouth lift while the breeze stirs her bangs. Her lips stay closed. Locked off, no camera move.",
+      "sound": "Quiet surf; one soft exhale.",
+      "delivery": "voiceover",
+      "line": "不过，这样也不坏。"
+    },
+    {
+      "id": "s04",
+      "duration": 6,
+      "function": "turn",
+      "location": "station",
+      "keyframe": {
+        "mode": "edit",
+        "prompt": "Place the girl from image 1 in the station of image 2. Wide shot from behind at a low height: she is seen from the back, small in the lower left third, standing near the platform edge facing the sea, black bob, white sailor blouse, navy pleated skirt, brown school bag, the closed yellow umbrella held at her side. Above her a huge wall of gold-lit cumulus clouds is breaking open and shafts of sunlight fall onto the sea. Wet concrete and puddles in the foreground, the single railway track on the right."
+      },
+      "motion": "A wide low shot from behind frames the girl with a black bob, white sailor blouse and yellow umbrella standing small at the edge of a wet station platform, facing the sea; shafts of sunlight slide across the water as the gold cumulus clouds drift apart, and her hair and skirt flutter. The camera rises slowly to reveal more of the sky.",
+      "sound": "Surf swells slightly; wind moves across the open platform.",
+      "delivery": "voiceover",
+      "line": "因为这样，我才看见了今天最美的天空。"
+    },
+    {
+      "id": "s05",
+      "duration": 6,
+      "function": "payoff",
+      "location": "hill",
+      "keyframe": {
+        "mode": "edit",
+        "prompt": "Place the girl from image 1 on the hillside road of image 2. Medium wide shot from the front right at eye level: she is mid-stride walking down the sloping wet road toward the camera, the closed yellow umbrella in her left hand, the brown school bag on her right shoulder, a relaxed closed-mouth expression. White guardrail on the left, utility poles and wires overhead, the seaside town with warm lights below, a thin orange band on the horizon, blue-hour light."
+      },
+      "motion": "A medium wide blue-hour shot frames the girl with a black bob and white sailor uniform walking down a wet hillside road beside a white guardrail, her yellow umbrella swinging lightly at her side with each step, while window lights come on in the seaside town below. Her lips stay closed. The camera tracks backward at her walking pace to stay with her.",
+      "sound": "Footsteps on wet asphalt and distant surf; a far-off crossing bell.",
+      "delivery": "voiceover",
+      "line": "慢一点回家，好像也没关系。"
+    },
+    {
+      "id": "s06",
+      "duration": 5,
+      "function": "payoff",
+      "location": "hill",
+      "keyframe": {
+        "mode": "edit",
+        "prompt": "Place the girl from image 1 on the hillside road of image 2. Medium close shot from the front at eye level: she has stopped and faces the camera directly, head and shoulders, chin-length black bob with blunt bangs, navy sailor collar and red ribbon tie, the brown school bag strap on her right shoulder, a gentle closed-mouth smile. Behind her, out of focus, the white guardrail and the warm lights of the seaside town against a deep blue sky."
+      },
+      "motion": "A medium close blue-hour shot frames the girl with a black bob and navy sailor collar facing the camera on a hillside road, town lights blurred behind her; she tilts her head a little, says one short sentence with a gentle smile, then holds the smile. Locked off, no camera move.",
+      "sound": "Distant surf; her voice close and soft.",
+      "delivery": "dialogue",
+      "line": "明天，也请多多关照。"
+    },
+    {
+      "id": "s07",
+      "duration": 4,
+      "function": "payoff",
+      "location": "hill",
+      "keyframe": {
+        "mode": "t2i",
+        "prompt": "a very wide blue-hour view over the sea from a hillside, one thin orange band on the horizon, the first stars in a deep blue sky with a few thin clouds, a tiny train with lit windows crossing a low seaside viaduct in the lower third, warm town lights along the shore"
+      },
+      "motion": "A very wide blue-hour shot over the sea frames a tiny train with lit windows sliding left to right along a low seaside viaduct while the stars brighten above a thin orange horizon. The camera tilts up slowly toward the stars.",
+      "sound": "A distant train rolling over the viaduct; quiet surf.",
+      "delivery": "none",
+      "line": ""
+    }
+  ]
+}

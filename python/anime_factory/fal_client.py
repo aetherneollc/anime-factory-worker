@@ -91,20 +91,91 @@ def fal_dry_run(explicit: bool | None = None) -> bool:
     return str(os.environ.get("FAL_DRY_RUN") or "").strip().lower() in {"1", "true", "yes", "on"}
 
 
-def estimate_image_usd() -> float:
-    raw = (os.environ.get("FAL_PRICE_IMAGE_USD") or "0.03").strip()
-    try:
-        return max(0.0, float(raw))
-    except ValueError:
-        return 0.03
+DEFAULT_VIDEO_PRICE_PER_SEC_USD = 0.05
+DEFAULT_IMAGE_PRICE_USD = 0.03
+
+# USD per second of requested video. A trailing ``/*`` matches every endpoint under that prefix.
+VIDEO_PRICE_PER_SEC_USD: dict[str, float] = {
+    "xai/grok-imagine-video/v1.5/*": 0.01,
+    "minimax/h3-max-turbo/image-to-video": 0.025,
+    "minimax/h3-max-turbo/reference-to-video": 0.05,
+    "minimax/h3/*": 0.05,
+    "minimax/h3-max/*": 0.05,
+    "fal-ai/minimax/hailuo-02/standard/image-to-video": 0.045,
+    "fal-ai/kling-video/o1/reference-to-video": 0.112,
+    "fal-ai/kling-video/o1/standard/reference-to-video": 0.084,
+}
+
+# USD per megapixel of generated image.
+IMAGE_PRICE_PER_MEGAPIXEL_USD: dict[str, float] = {
+    "fal-ai/z-image/turbo": 0.005,
+    "fal-ai/flux-2/klein/9b": 0.006,
+    "fal-ai/flux-2/klein/9b/edit": 0.011,
+    "fal-ai/qwen-image-edit-2511": 0.03,
+}
 
 
-def estimate_video_usd(duration_s: float) -> float:
-    raw = (os.environ.get("FAL_PRICE_VIDEO_PER_SEC_USD") or "0.05").strip()
+def _price_for_model(table: dict[str, float], model: str | None) -> float | None:
+    """Exact endpoint id first, then the longest matching ``prefix/*`` entry."""
+    text = str(model or "").strip().strip("/").lower()
+    if not text:
+        return None
+    if text in table:
+        return table[text]
+    best: float | None = None
+    best_len = -1
+    for pattern, price in table.items():
+        if not pattern.endswith("/*"):
+            continue
+        prefix = pattern[:-1]
+        if text.startswith(prefix) and len(prefix) > best_len:
+            best, best_len = price, len(prefix)
+    return best
+
+
+def _env_price(name: str) -> float | None:
+    raw = (os.environ.get(name) or "").strip()
+    if not raw:
+        return None
     try:
-        per = float(raw)
+        return float(raw)
     except ValueError:
-        per = 0.05
+        return None
+
+
+def estimate_image_usd(
+    model: str | None = None,
+    width: int | None = None,
+    height: int | None = None,
+) -> float:
+    """One image. ``FAL_PRICE_IMAGE_USD`` wins, then the per-megapixel table, then 0.03."""
+    flat = _env_price("FAL_PRICE_IMAGE_USD")
+    if flat is not None:
+        return max(0.0, flat)
+    per_megapixel = _price_for_model(IMAGE_PRICE_PER_MEGAPIXEL_USD, model)
+    if per_megapixel is None:
+        return DEFAULT_IMAGE_PRICE_USD
+    megapixels = 1.0
+    try:
+        w = int(width or 0)
+        h = int(height or 0)
+    except (TypeError, ValueError):
+        w = h = 0
+    if w > 0 and h > 0:
+        megapixels = (w * h) / 1_000_000.0
+    return per_megapixel * megapixels
+
+
+def estimate_video_usd(duration_s: float, model: str | None = None) -> float:
+    """``duration_s`` is the duration requested from the endpoint, billed at 1 s minimum.
+
+    ``FAL_PRICE_VIDEO_PER_SEC_USD`` wins, then the per-endpoint table, then 0.05/s.
+    """
+    per = _env_price("FAL_PRICE_VIDEO_PER_SEC_USD")
+    if per is None:
+        per = _price_for_model(VIDEO_PRICE_PER_SEC_USD, model)
+    if per is None:
+        per = DEFAULT_VIDEO_PRICE_PER_SEC_USD
     return max(0.0, per) * max(float(duration_s or 0.0), 1.0)
 
 

@@ -2,6 +2,7 @@
 
 import os
 import re
+from typing import Mapping
 
 DEEPSEEK_MODEL_FLASH = "deepseek-v4-flash"
 DEEPSEEK_BACKUP_MODEL = "deepseek-ai/DeepSeek-V4-Flash"
@@ -272,8 +273,14 @@ H3_OOM_FALLBACK_WIDTH = 864
 H3_OOM_FALLBACK_HEIGHT = 480
 H3_OOM_SAFE_WIDTH = 640
 H3_OOM_SAFE_HEIGHT = 352
+# Delivery size of the rented-GPU H3 line. Code that sizes a frame calls
+# delivery_size() instead: the fal.ai line generates and delivers 480p.
 VIDEO_WIDTH = 1280
 VIDEO_HEIGHT = 720
+FAL_VIDEO_WIDTH = 854
+FAL_VIDEO_HEIGHT = 480
+DELIVERY_WIDTH_ENV = "AF_DELIVERY_WIDTH"
+DELIVERY_HEIGHT_ENV = "AF_DELIVERY_HEIGHT"
 VIDEO_FPS = 24
 TARGET_EPISODE_SECONDS = 600
 DEFAULT_SHORT_SECONDS = 120.0
@@ -301,6 +308,60 @@ DEFAULT_CONTROL_BACKEND = "qwen_image_21_ref"
 H3_MAX_REFS = 9
 H3_MAX_RETRIES = 2
 STORY_KINDS = ("film", "series", "short")
+
+_FAL_BACKEND_NAMES = frozenset({"fal", "fal.ai", "fal_ai", "fal_api"})
+
+
+def _is_fal_backend_name(value: object) -> bool:
+    return str(value or "").strip().lower().replace("-", "_") in _FAL_BACKEND_NAMES
+
+
+def is_fal_render_path(env: Mapping[str, str] | None = None) -> bool:
+    """True when this process renders video through fal.ai. Read at call time.
+
+    In order: the CPU worker (``AF_WORKER_MODE=fal``) is always fal. An image
+    that declares another video line (``AF_IMAGE_CAPABILITY=h3``) never is. The
+    backend ``run_anim`` locked (``AF_VIDEO_BACKEND_LOCKED``) decides next, then
+    ``VIDEO_BACKEND`` / ``AF_VIDEO_BACKEND``, which ``_apply_render_mode`` sets
+    for an episode whose render_mode is fal. With nothing set this is False:
+    an unlabelled worker stays on the H3 line, as in select_legacy_video_backend.
+    """
+    mapping = os.environ if env is None else env
+    if _is_fal_backend_name(mapping.get("AF_WORKER_MODE")):
+        return True
+    capability = str(mapping.get("AF_IMAGE_CAPABILITY") or "").strip()
+    if capability and not _is_fal_backend_name(capability):
+        return False
+    locked = str(mapping.get("AF_VIDEO_BACKEND_LOCKED") or "").strip()
+    if locked:
+        return _is_fal_backend_name(locked)
+    return _is_fal_backend_name(mapping.get("VIDEO_BACKEND") or mapping.get("AF_VIDEO_BACKEND"))
+
+
+def _delivery_dimension(raw: object) -> int | None:
+    """A positive even integer, or None. H.264 yuv420p cannot encode an odd side."""
+    text = str(raw or "").strip()
+    if not re.fullmatch(r"[0-9]{1,5}", text):
+        return None
+    value = int(text)
+    return value if value > 0 and value % 2 == 0 else None
+
+
+def delivery_size(env: Mapping[str, str] | None = None) -> tuple[int, int]:
+    """(width, height) of delivered video, resolved on every call.
+
+    ``AF_DELIVERY_WIDTH`` and ``AF_DELIVERY_HEIGHT`` win when both are positive
+    even integers. Otherwise 854x480 on the fal render path and 1280x720 on the
+    GPU line. An invalid or half-set override is ignored as a pair.
+    """
+    mapping = os.environ if env is None else env
+    width = _delivery_dimension(mapping.get(DELIVERY_WIDTH_ENV))
+    height = _delivery_dimension(mapping.get(DELIVERY_HEIGHT_ENV))
+    if width and height:
+        return width, height
+    if is_fal_render_path(mapping):
+        return FAL_VIDEO_WIDTH, FAL_VIDEO_HEIGHT
+    return VIDEO_WIDTH, VIDEO_HEIGHT
 
 
 def normalize_story_kind(kind: str | None) -> str:

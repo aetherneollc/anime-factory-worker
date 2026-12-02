@@ -18,8 +18,7 @@ from anime_factory.models import (
     H3_OOM_FALLBACK_WIDTH,
     H3_OOM_SAFE_HEIGHT,
     H3_OOM_SAFE_WIDTH,
-    VIDEO_HEIGHT,
-    VIDEO_WIDTH,
+    delivery_size,
 )
 
 WORKFLOWS_DIR = Path(__file__).resolve().parents[2] / "workflows"
@@ -481,13 +480,14 @@ def h3_resolution_profile(
     height = _align_dim(int(segment.get("height") or gen_h), gen_h)
     if width > gen_w or height > gen_h:
         width, height = gen_w, gen_h
+    delivery_width, delivery_height = delivery_size()
     return {
         "gen_width": width,
         "gen_height": height,
         "width": width,
         "height": height,
-        "delivery_width": VIDEO_WIDTH,
-        "delivery_height": VIDEO_HEIGHT,
+        "delivery_width": delivery_width,
+        "delivery_height": delivery_height,
         "head_chunks": head_chunks,
         "chunks": chunks,
         "seq_threshold": H3_LOW_VRAM_SEQ_THRESHOLD,

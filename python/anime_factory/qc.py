@@ -15,7 +15,7 @@ from pathlib import Path
 
 from anime_factory.config import load_settings
 from anime_factory.db import utcnow
-from anime_factory.models import H3_MAX_RETRIES, VIDEO_FPS, VIDEO_HEIGHT, VIDEO_WIDTH
+from anime_factory.models import H3_MAX_RETRIES, VIDEO_FPS, delivery_size, is_fal_render_path
 
 # MiniMax H3 (and the Comfy path) snap clip length to a 17k+5 frame grid at
 # 24 fps, so round(duration * 24) is only the real frame count when the
@@ -100,8 +100,14 @@ def deterministic_check(
         exp_w, exp_h = LONGLIVE_NATIVE_WIDTH, LONGLIVE_NATIVE_HEIGHT
         expected_frames = longlive_video_frames(segment_duration)
         duration_tol = longlive_duration_step_seconds() + 1e-6
+    elif is_fal_render_path():
+        # fal clips are trimmed to the shot at 24fps. They do not land on the H3
+        # 17k+5 frame grid, so checking that grid fails every shot that is not 3s or 8s.
+        exp_w, exp_h = delivery_size()
+        expected_frames = max(1, int(round(float(segment_duration) * VIDEO_FPS)))
+        duration_tol = 2.0 / VIDEO_FPS + 1e-6
     else:
-        exp_w, exp_h = VIDEO_WIDTH, VIDEO_HEIGHT
+        exp_w, exp_h = delivery_size()
         expected_frames = h3_grid_frames(segment_duration)
         duration_tol = h3_grid_step_seconds() + 1e-6
     if meta.get("width") != exp_w or meta.get("height") != exp_h:

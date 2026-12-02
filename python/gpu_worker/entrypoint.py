@@ -8,7 +8,7 @@ from pathlib import Path
 
 from anime_factory.compose import NON_GPU_STAGES, MissingShotError, collect_shots, non_gpu_stages_passed
 from anime_factory.db import checkpoint_and_upload, open_db
-from anime_factory.models import VIDEO_HEIGHT, VIDEO_WIDTH
+from anime_factory.models import delivery_size
 from anime_factory.qc import (
     apply_retry,
     h3_grid_frames,
@@ -33,9 +33,10 @@ def preflight_non_gpu(flags: dict[str, str]) -> None:
 
 def _default_qc_meta(sid: str, durations: dict[str, float]) -> dict:
     duration = durations.get(sid, 5.5)
+    width, height = delivery_size()
     return {
-        "width": VIDEO_WIDTH,
-        "height": VIDEO_HEIGHT,
+        "width": width,
+        "height": height,
         "duration": duration,
         "frames": h3_grid_frames(duration),
         "size_bytes": 50_000,

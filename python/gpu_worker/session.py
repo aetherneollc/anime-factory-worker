@@ -36,6 +36,7 @@ from anime_factory.compose import (
     drop_first_frames_cmd,
     extend_clip_cmd,
     fit_clip_durations_to_speech,
+    fit_pad_filter,
     write_srt,
 )
 from anime_factory.tts import decode_pcm16_mono, encode_pcm16_mono, resample_pcm16_mono
@@ -44,7 +45,13 @@ from anime_factory.db import checkpoint_and_upload, migrate, open_db, utcnow
 from anime_factory.design import KolorsClient
 from anime_factory.directors.common import hydrate_shot_identity, is_chain_head, needs_first_frame_still, normalize_chain_boundaries
 from anime_factory.keyframe import assert_keyframe_files, ensure_keyframe
-from anime_factory.models import H3_MAX_RETRIES, VIDEO_FPS, VIDEO_HEIGHT, VIDEO_WIDTH, is_short_kind
+from anime_factory.models import (
+    H3_MAX_RETRIES,
+    VIDEO_FPS,
+    delivery_size,
+    is_fal_render_path,
+    is_short_kind,
+)
 from anime_factory.produce import DEFAULT_EPISODE, ControlPlane, produce_episode
 from anime_factory.qc import (
     continuity_qc,
@@ -1085,7 +1092,8 @@ def _probe_audio(path: Path) -> dict:
 
 
 def _probe_video(path: Path) -> dict:
-    meta = {"width": VIDEO_WIDTH, "height": VIDEO_HEIGHT, "duration": 8.0, "frames": int(8 * VIDEO_FPS), "size_bytes": path.stat().st_size if path.is_file() else 0}
+    default_w, default_h = delivery_size()
+    meta = {"width": default_w, "height": default_h, "duration": 8.0, "frames": int(8 * VIDEO_FPS), "size_bytes": path.stat().st_size if path.is_file() else 0}
     if not path.is_file():
         return meta
     try:
@@ -1106,8 +1114,8 @@ def _probe_video(path: Path) -> dict:
         )
         data = json.loads(raw.decode())
         stream = (data.get("streams") or [{}])[0]
-        meta["width"] = int(stream.get("width") or VIDEO_WIDTH)
-        meta["height"] = int(stream.get("height") or VIDEO_HEIGHT)
+        meta["width"] = int(stream.get("width") or default_w)
+        meta["height"] = int(stream.get("height") or default_h)
         dur = float(stream.get("duration") or 0) or meta["duration"]
         meta["duration"] = dur
         frames = stream.get("nb_frames")
@@ -2099,14 +2107,19 @@ def _h3_normalize_and_qc(
     rel: str,
     story_id: str,
     progress: ProgressCallback | None = None,
+    backend: str = "h3",
 ) -> tuple[str, str, Path | None]:
     sid = str(shot.get("id") or "")
     used_mode = select_mode(shot)
-    _normalize_h3_for_qc(
-        dest,
-        h3_resolution_profile(shot, oom_fallback=bool(shot.get("h3_oom_fallback"))),
-        progress=progress,
-    )
+    if backend == "fal":
+        # A fal clip was not sampled on the H3 canvas; its profile does not apply.
+        _normalize_fal_for_qc(dest, progress=progress, duration=float(shot.get("duration") or 0.0))
+    else:
+        _normalize_h3_for_qc(
+            dest,
+            h3_resolution_profile(shot, oom_fallback=bool(shot.get("h3_oom_fallback"))),
+            progress=progress,
+        )
     print({"h3_done": sid, "bytes": dest.stat().st_size if dest.is_file() else 0}, flush=True)
     last_path = Path(str(shot.get("last_frame_path") or ""))
     if not last_path.is_file():
@@ -2304,12 +2317,23 @@ def _normalize_h3_for_qc(
     """
     gen_w = int(resolution.get("gen_width") or resolution.get("width") or 0)
     gen_h = int(resolution.get("gen_height") or resolution.get("height") or 0)
-    del_w = int(resolution.get("delivery_width") or VIDEO_WIDTH)
-    del_h = int(resolution.get("delivery_height") or VIDEO_HEIGHT)
-    normalized = path.with_name(f"{path.stem}.delivery{path.suffix}")
+    default_w, default_h = delivery_size()
+    del_w = int(resolution.get("delivery_width") or default_w)
+    del_h = int(resolution.get("delivery_height") or default_h)
     vf = "null"
     if gen_w != del_w or gen_h != del_h:
         vf = f"scale={del_w}:{del_h}:flags=lanczos"
+    _reencode_silent_in_place(path, vf, progress=progress, stage="anim")
+
+
+def _reencode_silent_in_place(
+    path: Path,
+    vf: str,
+    progress: ProgressCallback | None = None,
+    stage: str = "anim",
+) -> None:
+    """One x264 pass over the picture stream through ``vf``. The audio stream is dropped."""
+    normalized = path.with_name(f"{path.stem}.delivery{path.suffix}")
     try:
         _run_checked(
             [
@@ -2333,11 +2357,69 @@ def _normalize_h3_for_qc(
                 str(normalized),
             ],
             progress=progress,
-            stage="anim",
+            stage=stage,
         )
         normalized.replace(path)
     finally:
         normalized.unlink(missing_ok=True)
+
+
+def _probe_frame_size(path: Path) -> tuple[int, int] | None:
+    """Real (width, height) of the picture stream. None when it cannot be read.
+
+    Unlike _probe_video this never substitutes the delivery size for a failed probe.
+    """
+    try:
+        raw = subprocess.check_output(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=width,height",
+                "-of",
+                "json",
+                str(path),
+            ],
+            timeout=30,
+        )
+        stream = (json.loads(raw.decode()).get("streams") or [{}])[0]
+        width, height = int(stream.get("width") or 0), int(stream.get("height") or 0)
+    except Exception:  # noqa: BLE001 — the caller treats an unreadable size as "must scale"
+        return None
+    return (width, height) if width > 0 and height > 0 else None
+
+
+def _normalize_fal_for_qc(
+    path: Path,
+    progress: ProgressCallback | None = None,
+    stage: str = "anim",
+    duration: float | None = None,
+) -> tuple[int, int]:
+    """Bring a fal clip to the delivery frame and strip its audio. Returns the delivery size.
+
+    A fal endpoint picks its own canvas (480p arrives as 854x480, 832x480,
+    848x480, 864x480...), so the real size is probed instead of assumed. An
+    off-size clip is scaled to fit and centered on black with the filter the
+    episode encode uses: nothing is stretched and nothing is cropped. A clip
+    already at the delivery size skips the scaler. With ``duration``, the clip
+    is also held or trimmed to that many seconds at 24fps, which is the length
+    QC checks. Every clip is still re-encoded once so audio is gone and concat
+    sees one codec profile.
+    """
+    del_w, del_h = delivery_size()
+    filters: list[str] = []
+    if _probe_frame_size(path) != (del_w, del_h):
+        filters.append(fit_pad_filter(del_w, del_h, flags="lanczos"))
+    if duration and float(duration) > 0:
+        filters.append(
+            "fps=24,tpad=stop_mode=clone:stop_duration=2,"
+            f"trim=duration={float(duration):.3f},setpts=PTS-STARTPTS,fps=24"
+        )
+    _reencode_silent_in_place(path, ",".join(filters) if filters else "null", progress=progress, stage=stage)
+    return del_w, del_h
 
 
 def _keep_native_strip_audio(
@@ -2482,11 +2564,12 @@ def _run_anim_longlive(
     failed: list[Any] = []
     skipped: list[str] = []
     repaired: list[str] = []
+    delivery_w, delivery_h = delivery_size()
     resolution = {
         "width": LONGLIVE_NATIVE_WIDTH,
         "height": LONGLIVE_NATIVE_HEIGHT,
-        "delivery_width": VIDEO_WIDTH,
-        "delivery_height": VIDEO_HEIGHT,
+        "delivery_width": delivery_w,
+        "delivery_height": delivery_h,
         "video_backend": "longlive",
         "scale_pad_only": True,
         "native_audio": False,
@@ -2753,10 +2836,11 @@ def _run_anim_h3(
     failed: list[Any] = []
     skipped: list[str] = []
     repaired: list[str] = []
+    delivery_w, delivery_h = delivery_size()
     resolution = {
         **h3_resolution_profile(shots[0] if shots else {}),
-        "delivery_width": VIDEO_WIDTH,
-        "delivery_height": VIDEO_HEIGHT,
+        "delivery_width": delivery_w,
+        "delivery_height": delivery_h,
         "video_backend": "h3",
     }
     mode_groups = plan_h3_mode_groups(shots)
@@ -3137,11 +3221,12 @@ def _run_anim_skyreels(
     failed: list[Any] = []
     skipped: list[str] = []
     references, _qc = _stable_skyreels_references(root)
+    delivery_w, delivery_h = delivery_size()
     resolution = {
-        "width": VIDEO_WIDTH,
-        "height": VIDEO_HEIGHT,
-        "delivery_width": VIDEO_WIDTH,
-        "delivery_height": VIDEO_HEIGHT,
+        "width": delivery_w,
+        "height": delivery_h,
+        "delivery_width": delivery_w,
+        "delivery_height": delivery_h,
         "video_backend": "skyreels_v3_r2v",
         "shot_seconds": float(max_seconds_for_backend("skyreels_v3_r2v")),
     }
@@ -3438,6 +3523,7 @@ def _run_fal_chain(
                     rel=rel,
                     story_id=story_id,
                     progress=progress,
+                    backend="fal",
                 )
                 if qc_last is not None:
                     last_path = qc_last
@@ -3513,12 +3599,13 @@ def _run_anim_fal(
     failed: list[Any] = []
     skipped: list[str] = []
     repaired: list[str] = []
+    delivery_w, delivery_h = delivery_size()
     resolution = {
-        "width": VIDEO_WIDTH,
-        "height": VIDEO_HEIGHT,
+        "width": delivery_w,
+        "height": delivery_h,
         "fps": VIDEO_FPS,
-        "delivery_width": VIDEO_WIDTH,
-        "delivery_height": VIDEO_HEIGHT,
+        "delivery_width": delivery_w,
+        "delivery_height": delivery_h,
         "video_backend": "fal",
     }
     groups = group_fal_shot_chains(shots)
@@ -3726,6 +3813,24 @@ def _make_lipsync_audio_reference(
 ) -> str:
     """Create a full-shot, silence-padded reference WAV on the H3 32 kHz timebase."""
     sid = str(shot.get("id") or "").strip()
+    path = _write_lipsync_audio_reference(work, shot, lang, duration_s, lead_in_s=lead_in_s)
+    name = f"{sid}_lipsync_{lang}.wav"
+    staged = _stage_named_image(path, name)
+    if not staged:
+        raise RuntimeError(f"failed to stage H3 lip-sync audio for {sid}.{lang}")
+    return staged
+
+
+def _write_lipsync_audio_reference(
+    work: Path,
+    shot: dict,
+    lang: str,
+    duration_s: float,
+    *,
+    lead_in_s: float = 0.35,
+) -> Path:
+    """Write the reference WAV under ``work/lipsync/audio``. No Comfy staging."""
+    sid = str(shot.get("id") or "").strip()
     source = next(
         (
             path
@@ -3757,11 +3862,156 @@ def _make_lipsync_audio_reference(
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f"{sid}.{lang}.wav"
     path.write_bytes(encode_pcm16_mono(padded, target_rate))
-    name = f"{sid}_lipsync_{lang}.wav"
-    staged = _stage_named_image(path, name)
-    if not staged:
-        raise RuntimeError(f"failed to stage H3 lip-sync audio for {sid}.{lang}")
-    return staged
+    return path
+
+
+def _extract_first_frame(video: Path, dest: Path, progress: ProgressCallback | None = None) -> Path:
+    """First decoded frame of a clip as PNG."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.unlink(missing_ok=True)
+    _run_checked(
+        [
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-i",
+            str(video),
+            "-map",
+            "0:v:0",
+            "-frames:v",
+            "1",
+            "-update",
+            "1",
+            str(dest),
+        ],
+        progress=progress,
+        stage="compose",
+    )
+    if not dest.is_file() or dest.stat().st_size < 32:
+        raise RuntimeError(f"first frame extraction produced no image: {video}")
+    return dest
+
+
+def _fal_lipsync_fingerprint(request: dict[str, Any], first_frame: Path, audio: Path) -> str:
+    """Identity of one fal lip-sync render: every input that changes the picture."""
+    digest = hashlib.sha256()
+    digest.update(json.dumps(request, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8"))
+    for blob in (first_frame, audio):
+        digest.update(hashlib.sha256(blob.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def _condition_visible_dialogue_clips_fal(
+    root: Path,
+    work: Path,
+    eligible: list[tuple[int, dict]],
+    source_paths: list[Path],
+    clip_durations: dict[str, float],
+    langs: tuple[str, ...],
+    lang_paths: dict[str, list[Path]],
+    progress: ProgressCallback | None,
+) -> tuple[dict[str, list[Path]], list[dict[str, Any]]]:
+    """Lip-sync visible dialogue through fal: first frame of the approved clip + that language's WAV.
+
+    Every reference WAV and first frame is prepared before the first paid
+    request, so a missing line fails for free. Any render error, including
+    FalBudgetExceeded, is raised and fails the compose, as on the H3 branch:
+    a clip whose mouth does not match its language is not delivered. A clip
+    already rendered from identical inputs is reused, so a compose retry does
+    not buy the same clip twice.
+    """
+    from anime_factory import fal_models
+    from anime_factory.models import FIXED_NEGATIVE
+
+    model = fal_models.resolve_fal_value("video_lipsync_model")
+    delivery = delivery_size()
+    jobs: list[dict[str, Any]] = []
+    for index, shot in eligible:
+        sid = str(shot.get("id") or "")
+        duration_s = float(clip_durations.get(sid) or shot.get("duration") or 8.0)
+        references = {
+            lang: _write_lipsync_audio_reference(work, shot, lang, duration_s) for lang in langs
+        }
+        first_frame = _extract_first_frame(
+            source_paths[index], work / "lipsync" / "first" / f"{sid}.png", progress
+        )
+        request = {
+            "model": model,
+            "prompt": _fal_picture_prompt(shot),
+            "negative_prompt": str(shot.get("negative_prompt") or "") or FIXED_NEGATIVE,
+            "seed": shot.get("seed"),
+            "duration_s": duration_s,
+        }
+        for lang in langs:
+            jobs.append(
+                {
+                    "index": index,
+                    "sid": sid,
+                    "lang": lang,
+                    "request": request,
+                    "first_frame": first_frame,
+                    "audio": references[lang],
+                }
+            )
+    rendered: list[dict[str, Any]] = []
+    for job in jobs:
+        sid, lang, request = job["sid"], job["lang"], job["request"]
+        output = work / "lipsync" / lang / f"{sid}.mp4"
+        receipt = output.with_suffix(".json")
+        fingerprint = _fal_lipsync_fingerprint(
+            {**request, "delivery": list(delivery)}, job["first_frame"], job["audio"]
+        )
+        if progress:
+            progress(f"lip_sync:{sid}:{lang}")
+        output.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            reused = (
+                json.loads(receipt.read_text(encoding="utf-8")).get("fingerprint") == fingerprint
+                and _probe_frame_size(output) == delivery
+            )
+        except (OSError, ValueError, AttributeError):
+            reused = False
+        if not reused:
+            receipt.unlink(missing_ok=True)
+            print({"fal_lipsync_submit": sid, "lang": lang, "model": model, "backend": "fal"}, flush=True)
+            try:
+                fal_models.generate_fal_video(
+                    "i2v",
+                    request["prompt"],
+                    duration_s=request["duration_s"],
+                    first_frame_png=job["first_frame"],
+                    target_audio=job["audio"],
+                    model=model,
+                    negative_prompt=request["negative_prompt"],
+                    seed=request["seed"],
+                    out_path=output,
+                )
+                if not output.is_file() or output.stat().st_size < 2048:
+                    raise RuntimeError(f"fal lip-sync did not produce a usable clip for {sid}.{lang}")
+                _normalize_fal_for_qc(
+                    output, progress=progress, stage="compose", duration=float(request["duration_s"] or 0.0)
+                )
+                if output.stat().st_size < 2048 or _probe_frame_size(output) != delivery:
+                    raise RuntimeError(
+                        f"fal lip-sync clip is not a usable {delivery[0]}x{delivery[1]} file for {sid}.{lang}"
+                    )
+            except Exception as exc:
+                print(
+                    {"fal_lipsync_failed": sid, "lang": lang, "error": f"{type(exc).__name__}:{exc}"[:400]},
+                    flush=True,
+                )
+                raise
+            receipt.write_text(json.dumps({"fingerprint": fingerprint, "model": model}), encoding="utf-8")
+        lang_paths[lang][job["index"]] = output
+        rendered.append({"shot_id": sid, "lang": lang, "path": output.relative_to(root).as_posix()})
+    manifest = work / "audio" / "lip_sync_manifest.json"
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_text(
+        json.dumps({"backend": "fal_reference_audio", "clips": rendered}, indent=2),
+        encoding="utf-8",
+    )
+    return lang_paths, rendered
 
 
 def _condition_visible_dialogue_clips(
@@ -3774,12 +4024,20 @@ def _condition_visible_dialogue_clips(
     router: ComfyRouter | None,
     progress: ProgressCallback | None,
 ) -> tuple[dict[str, list[Path]], list[dict[str, Any]]]:
-    """Render localized dialogue shots from their exact language WAVs through H3 ref2va."""
+    """Render localized dialogue shots from their exact language WAVs.
+
+    With a Comfy router this is local H3 ref2va. With no router on the fal
+    render path it is one fal request per shot and language.
+    """
     lang_paths = {lang: list(source_paths) for lang in langs}
     eligible = [(index, shot) for index, shot in enumerate(shots) if _visible_dialogue(shot)]
     if not eligible:
         return lang_paths, []
     if router is None:
+        if is_fal_render_path():
+            return _condition_visible_dialogue_clips_fal(
+                root, work, eligible, source_paths, clip_durations, langs, lang_paths, progress
+            )
         raise RuntimeError("lip-sync blocked: visible dialogue needs the H3 audio-conditioning router")
     audio_shots: list[dict] = []
     for _index, shot in eligible:

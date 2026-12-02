@@ -31,6 +31,7 @@ from anime_factory.models import (
     IMAGE_SAMPLER,
     IMAGE_SCHEDULER,
     IMAGE_STEPS,
+    SHINKAI_SURFACE,
     STILL_HEIGHT,
     STILL_WIDTH,
     STYLE_PREFIX,
@@ -336,6 +337,29 @@ def unload_still_models(router) -> dict:
         return {"ok": False, "error": str(exc)}
 
 
+_PLATE_PEOPLE_CLAUSES = frozenset(
+    clause.strip().lower() for clause in f"cel-shaded characters, {SHINKAI_SURFACE}".split(",")
+)
+_PLATE_EMPTY_CLAUSE = "deserted empty scenery with nobody in frame"
+
+
+def fal_scene_plate_prompt(prompt: str) -> str:
+    """Scene plate wording for fal image models.
+
+    The shared style block names characters, skin, pupils, hair and clothing. Z-Image Turbo has
+    no negative prompt and reads those as content: it draws a person into the plate even when
+    the text says "no people". Drop those clauses and state the empty frame positively.
+    """
+    kept = [
+        clause.strip()
+        for clause in str(prompt or "").split(",")
+        if clause.strip() and clause.strip().lower() not in _PLATE_PEOPLE_CLAUSES
+    ]
+    if _PLATE_EMPTY_CLAUSE not in (clause.lower() for clause in kept):
+        kept.append(_PLATE_EMPTY_CLAUSE)
+    return ", ".join(kept)
+
+
 def _fal_still(payload: dict) -> bytes:
     """fal.ai stills. One T2I master; side/back/costume edit from master.png."""
     from anime_factory.design import assert_no_reference_images
@@ -352,7 +376,7 @@ def _fal_still(payload: dict) -> bytes:
         if parent:
             raise RuntimeError("scene plate must not bind a parent image (reference-image bleed)")
         return generate_fal_image_t2i(
-            spec["prompt"],
+            fal_scene_plate_prompt(spec["prompt"]),
             spec["width"],
             spec["height"],
             negative_prompt=str(spec["negative"] or ""),
